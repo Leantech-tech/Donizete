@@ -104,48 +104,61 @@ class _RelatorioPageState extends State<RelatorioPage> {
       final startStr = startDate.toIso8601String().split('T')[0];
       final endStr = endDate.toIso8601String().split('T')[0];
       
-      // Supabase limits rows per request; paginate so annual totals and PDFs
-      // include the entire period rather than only the first page.
+      // Supabase limits rows per request; keep full report results paginated.
+      // Sales and expenses load concurrently, with only fields used in reports.
       const pageSize = 1000;
-      final sales = <Map<String, dynamic>>[];
-      for (var offset = 0; ; offset += pageSize) {
-        var query = SupabaseService.client
-            .from('lancto_itens')
-            .select('*, produtos(nome), lancto_cabecalho!inner(id, dt_emissao, is_excluido, vr_total_venda, vr_total_custo, vr_total_lucro, clientes(razao_social, is_gelo_do_porto, valor_gelo_do_porto))')
-            .eq('lancto_cabecalho.is_excluido', false);
+      Future<List<Map<String, dynamic>>> fetchSales() async {
+        final sales = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += pageSize) {
+          var query = SupabaseService.client
+              .from('lancto_itens')
+              .select('vr_custo, vr_venda, vr_desconto, quantidade, produtos(nome), lancto_cabecalho!inner(id, dt_emissao, is_excluido, vr_total_venda, vr_total_custo, vr_total_lucro, clientes(razao_social, is_gelo_do_porto, valor_gelo_do_porto))')
+              .eq('lancto_cabecalho.is_excluido', false);
 
-        if (_selectedRange == ReportRange.diario) {
-          query = query.eq('lancto_cabecalho.dt_emissao', startStr);
-        } else {
-          query = query.gte('lancto_cabecalho.dt_emissao', startStr)
-              .lte('lancto_cabecalho.dt_emissao', endStr);
+          if (_selectedRange == ReportRange.diario) {
+            query = query.eq('lancto_cabecalho.dt_emissao', startStr);
+          } else {
+            query = query.gte('lancto_cabecalho.dt_emissao', startStr)
+                .lte('lancto_cabecalho.dt_emissao', endStr);
+          }
+
+          final page = List<Map<String, dynamic>>.from(
+            await query.order('id', ascending: false).range(offset, offset + pageSize - 1),
+          );
+          if (!mounted || generation != _fetchGeneration) return sales;
+          sales.addAll(page);
+          if (page.length < pageSize) break;
         }
-
-        final page = List<Map<String, dynamic>>.from(
-          await query.order('id', ascending: false).range(offset, offset + pageSize - 1),
-        );
-        if (!mounted || generation != _fetchGeneration) return;
-        sales.addAll(page);
-        if (page.length < pageSize) break;
+        return sales;
       }
 
-      final expenses = <Map<String, dynamic>>[];
-      for (var offset = 0; ; offset += pageSize) {
-        final page = List<Map<String, dynamic>>.from(
-          await SupabaseService.client
-              .from('despesas')
-              .select()
-              .eq('is_excluido', false)
-              .gte('data', startStr)
-              .lte('data', endStr)
-              .order('data', ascending: true)
-              .order('id', ascending: true)
-              .range(offset, offset + pageSize - 1),
-        );
-        if (!mounted || generation != _fetchGeneration) return;
-        expenses.addAll(page);
-        if (page.length < pageSize) break;
+      Future<List<Map<String, dynamic>>> fetchExpenses() async {
+        final expenses = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += pageSize) {
+          final page = List<Map<String, dynamic>>.from(
+            await SupabaseService.client
+                .from('despesas')
+                .select('data, beneficiario, referente, valor')
+                .eq('is_excluido', false)
+                .gte('data', startStr)
+                .lte('data', endStr)
+                .order('data', ascending: true)
+                .order('id', ascending: true)
+                .range(offset, offset + pageSize - 1),
+          );
+          if (!mounted || generation != _fetchGeneration) return expenses;
+          expenses.addAll(page);
+          if (page.length < pageSize) break;
+        }
+        return expenses;
       }
+
+      final results = await Future.wait<List<Map<String, dynamic>>>([
+        fetchSales(),
+        fetchExpenses(),
+      ]);
+      final sales = results[0];
+      final expenses = results[1];
 
       if (mounted && generation == _fetchGeneration) {
         setState(() {

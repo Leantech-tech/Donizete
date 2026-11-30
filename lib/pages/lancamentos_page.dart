@@ -18,6 +18,8 @@ class LancamentosPage extends StatefulWidget {
 }
 
 class _LancamentosPageState extends State<LancamentosPage> {
+  static const int _salesPageSize = 50;
+
   List<LancamentoCabecalho> lancamentos = [];
   List<Cliente> clientes = [];
   List<Produto> produtos = [];
@@ -25,6 +27,8 @@ class _LancamentosPageState extends State<LancamentosPage> {
   
   bool isLoading = true;
   bool isAdding = false;
+  bool _isLoadingMoreSales = false;
+  bool _hasMoreSales = false;
   
   String? _editingId;
   String? _selectedClienteId;
@@ -57,38 +61,70 @@ class _LancamentosPageState extends State<LancamentosPage> {
   }
 
   Future<void> _fetchData() async {
+    if (!mounted) return;
     setState(() => isLoading = true);
     try {
-      final clientesResponse = await SupabaseService.client
-          .from('clientes')
-          .select()
-          .eq('is_excluido', false)
-          .eq('is_ativo', true);
-      
-      final produtosResponse = await SupabaseService.client
-          .from('produtos')
-          .select()
-          .eq('is_excluido', false)
-          .eq('is_ativo', true);
-      
-      final lancamentosResponse = await SupabaseService.client
-          .from('lancto_cabecalho')
-          .select('*, clientes(razao_social)')
-          .eq('is_excluido', false)
-          .order('created_at', ascending: false);
+      final client = SupabaseService.client;
+      final responses = await Future.wait<dynamic>([
+        client.from('clientes').select().eq('is_excluido', false).eq('is_ativo', true),
+        client.from('produtos').select().eq('is_excluido', false).eq('is_ativo', true),
+        client
+            .from('lancto_cabecalho')
+            .select('id, cliente_id, dt_emissao, tipo_pagamento, vr_total_venda, vr_total_custo, vr_total_lucro, is_excluido, clientes(razao_social)')
+            .eq('is_excluido', false)
+            .order('created_at', ascending: false)
+            .order('id', ascending: false)
+            .range(0, _salesPageSize - 1),
+      ]);
 
+      final clientesResponse = responses[0] as List;
+      final produtosResponse = responses[1] as List;
+      final lancamentosResponse = responses[2] as List;
+
+      if (!mounted) return;
       setState(() {
-        clientes = (clientesResponse as List)
+        clientes = clientesResponse
             .map((e) => Cliente.fromJson(e))
             .toList()
           ..sort((a, b) => a.razaoSocial.compareTo(b.razaoSocial));
-        produtos = (produtosResponse as List).map((e) => Produto.fromJson(e)).toList();
-        lancamentos = (lancamentosResponse as List).map((e) => LancamentoCabecalho.fromJson(e)).toList();
+        produtos = produtosResponse.map((e) => Produto.fromJson(e)).toList();
+        lancamentos = lancamentosResponse.map((e) => LancamentoCabecalho.fromJson(e)).toList();
+        _hasMoreSales = lancamentosResponse.length == _salesPageSize;
+        _isLoadingMoreSales = false;
         isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => isLoading = false);
       _showSnackBar('Erro ao carregar dados: $e', isError: true);
+    }
+  }
+
+  Future<void> _loadMoreSales() async {
+    if (!_hasMoreSales || _isLoadingMoreSales || isLoading) return;
+    setState(() => _isLoadingMoreSales = true);
+
+    try {
+      final offset = lancamentos.length;
+      final response = await SupabaseService.client
+          .from('lancto_cabecalho')
+          .select('id, cliente_id, dt_emissao, tipo_pagamento, vr_total_venda, vr_total_custo, vr_total_lucro, is_excluido, clientes(razao_social)')
+          .eq('is_excluido', false)
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(offset, offset + _salesPageSize - 1);
+
+      if (!mounted) return;
+      final nextSales = (response as List).map((e) => LancamentoCabecalho.fromJson(e)).toList();
+      setState(() {
+        lancamentos.addAll(nextSales);
+        _hasMoreSales = nextSales.length == _salesPageSize;
+        _isLoadingMoreSales = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoadingMoreSales = false);
+      _showSnackBar('Erro ao carregar mais lançamentos: $e', isError: true);
     }
   }
 
@@ -1101,6 +1137,31 @@ class _LancamentosPageState extends State<LancamentosPage> {
   }
 
   Widget _buildTable() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSalesDataTable(),
+        if (_isLoadingMoreSales)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_hasMoreSales)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: OutlinedButton.icon(
+              onPressed: _loadMoreSales,
+              icon: const Icon(Icons.expand_more),
+              label: Text('Carregar mais lançamentos (${lancamentos.length} exibidos)'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSalesDataTable() {
     return Scrollbar(
       thumbVisibility: true,
       child: SingleChildScrollView(

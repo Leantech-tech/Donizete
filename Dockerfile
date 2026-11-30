@@ -26,6 +26,7 @@ RUN cd build/web && \
     mv flutter_bootstrap.js "flutter_bootstrap.${bootstrap_hash}.js" && \
     sed -i "s/flutter_bootstrap.js/flutter_bootstrap.${bootstrap_hash}.js/g" index.html
 
+
 # Estágio de Servidor
 FROM nginx:alpine
 RUN rm -rf /usr/share/nginx/html/*

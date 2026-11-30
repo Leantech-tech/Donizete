@@ -27,29 +27,33 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _fetchStats() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
-      // Fetch Products Count
-      final produtosCount = await SupabaseService.client
-          .from('produtos')
-          .select('id')
-          .eq('is_excluido', false);
-      
-      // Fetch Clients Count
-      final clientesCount = await SupabaseService.client
-          .from('clientes')
-          .select('id')
-          .eq('is_excluido', false);
-
-      // Fetch Sales Count and Total Profit (Only for Today)
       final today = DateTime.now().toIso8601String().split('T')[0];
-      final salesResponse = await SupabaseService.client
-          .from('lancto_cabecalho')
-          .select('vr_total_venda, vr_total_lucro')
-          .eq('is_excluido', false)
-          .eq('dt_emissao', today);
+      final client = SupabaseService.client;
 
-      final salesList = salesResponse as List;
+      // Busca em paralelo e usa HEAD para contar sem baixar todos os IDs.
+      final results = await Future.wait<dynamic>([
+        client.from('produtos').count().eq('is_excluido', false),
+        client.from('clientes').count().eq('is_excluido', false),
+        client
+            .from('lancto_cabecalho')
+            .select('vr_total_venda, vr_total_lucro')
+            .eq('is_excluido', false)
+            .eq('dt_emissao', today),
+        client
+            .from('despesas')
+            .select('valor')
+            .eq('is_excluido', false)
+            .eq('data', today),
+      ]);
+
+      final produtosCount = results[0] as int;
+      final clientesCount = results[1] as int;
+      final salesList = results[2] as List;
+      final expensesList = results[3] as List;
+
       double totalProfit = 0;
       double totalRevenue = 0;
       for (var sale in salesList) {
@@ -57,22 +61,15 @@ class _DashboardPageState extends State<DashboardPage> {
         totalRevenue += (sale['vr_total_venda'] ?? 0).toDouble();
       }
 
-      // Fetch Expenses (Only for Today)
-      final expensesResponse = await SupabaseService.client
-          .from('despesas')
-          .select('valor')
-          .eq('is_excluido', false)
-          .eq('data', today);
-      
-      final expensesList = expensesResponse as List;
       double totalExpenses = 0;
       for (var expense in expensesList) {
         totalExpenses += (expense['valor'] ?? 0).toDouble();
       }
 
+      if (!mounted) return;
       setState(() {
-        _totalProdutos = (produtosCount as List).length;
-        _totalClientes = (clientesCount as List).length;
+        _totalProdutos = produtosCount;
+        _totalClientes = clientesCount;
         _totalVendas = salesList.length;
         _receitaDia = totalRevenue;
         _despesaDia = totalExpenses;
@@ -80,11 +77,10 @@ class _DashboardPageState extends State<DashboardPage> {
         _isLoading = false;
       });
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao carregar estatísticas: $e')),
-        );
-      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erro ao carregar estatísticas: $e')),
+      );
       setState(() => _isLoading = false);
     }
   }
