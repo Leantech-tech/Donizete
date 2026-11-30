@@ -55,7 +55,31 @@
   <script>
     window.flutterWebRenderer = "html";
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    (async () => {
+      if ('serviceWorker' in navigator) {
+        try {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(registrations.map((registration) => registration.unregister()));
+
+          // The previous worker still controls this page until the next navigation.
+          if (navigator.serviceWorker.controller &&
+              !sessionStorage.getItem('donizete-worker-removed')) {
+            sessionStorage.setItem('donizete-worker-removed', '1');
+            location.reload();
+            return;
+          }
+        } catch (_) {
+          // The application can still load if browser storage is unavailable.
+        }
+      }
+
+      const bootstrap = document.createElement('script');
+      bootstrap.src = 'flutter_bootstrap.js';
+      bootstrap.async = true;
+      document.body.appendChild(bootstrap);
+    })();
+  </script>
 </body>
 
 </html>
