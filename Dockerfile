@@ -17,6 +17,15 @@ COPY . .
 # Roda o build (gera a pasta build/web)
 RUN flutter clean && flutter pub get && flutter build web --release --pwa-strategy=none
 
+# Each release uses new URLs for both the loader and application code.
+RUN cd build/web && \
+    main_hash="$(sha256sum main.dart.js | cut -d ' ' -f1)" && \
+    mv main.dart.js "main.${main_hash}.dart.js" && \
+    sed -i "s/main.dart.js/main.${main_hash}.dart.js/g" flutter_bootstrap.js && \
+    bootstrap_hash="$(sha256sum flutter_bootstrap.js | cut -d ' ' -f1)" && \
+    mv flutter_bootstrap.js "flutter_bootstrap.${bootstrap_hash}.js" && \
+    sed -i "s/flutter_bootstrap.js/flutter_bootstrap.${bootstrap_hash}.js/g" index.html
+
 # Estágio de Servidor
 FROM nginx:alpine
 RUN rm -rf /usr/share/nginx/html/*
